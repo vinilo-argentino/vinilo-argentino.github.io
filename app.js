@@ -189,7 +189,7 @@ function pausarSpotify() {
 
 // Sincroniza el icono si se pausa desde la propia app de Spotify.
 setInterval(async () => {
-  if ($("principal").hidden || document.hidden || esperandoPlay || Date.now() - ultimaOrden < 3000) return;
+  if ($("principal").hidden || $("capaVinilo").hidden || document.hidden || esperandoPlay || Date.now() - ultimaOrden < 3000) return;
   const r = await api("GET", "/me/player");
   if (r.status === 200 && r.json && Date.now() - ultimaOrden >= 3000) marcarPausa(!r.json.is_playing);
 }, 3000);
@@ -197,8 +197,9 @@ setInterval(async () => {
 function marcarPausa(p) {
   pausado = p;
   $("disco").classList.toggle("suena", !p);
-  $("icoPausa").hidden = p;
-  $("icoPlay").hidden = !p;
+  // Son <svg>: la propiedad .hidden no existe en SVG, hay que cambiar el atributo.
+  $("icoPausa").toggleAttribute("hidden", p);
+  $("icoPlay").toggleAttribute("hidden", !p);
   $("btnPlay").setAttribute("aria-label", p ? "Reanudar" : "Pausar");
 }
 
@@ -226,7 +227,7 @@ async function pantallaEncendida() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("principal").hidden) pantallaEncendida(); });
 
-// ---------- Cámara + lectura de QR (sin salir de la pantalla del disco) ----------
+// ---------- Cámara + lectura de QR (pantalla del escáner) ----------
 async function iniciarCamara() {
   const video = $("video");
   const flujo = await navigator.mediaDevices.getUserMedia({
@@ -244,8 +245,8 @@ async function iniciarCamara() {
 const lienzo = document.createElement("canvas");
 const ctx = lienzo.getContext("2d", { willReadFrequently: true });
 
-/** No se escanea en modo digital, con las instrucciones abiertas ni con un cuadro de diálogo abierto. */
-function escanerEnPausa() { return modoDigital || !$("reglas").hidden || $("dlgReporte").open || $("dlgFeedback").open; }
+/** Solo se escanea con la pantalla del escáner a la vista: no en el vinilo, las instrucciones ni un cuadro de diálogo. */
+function escanerEnPausa() { return modoDigital || !$("capaVinilo").hidden || !$("reglas").hidden || $("dlgReporte").open || $("dlgFeedback").open; }
 
 async function bucleEscaneo() {
   const video = $("video");
@@ -270,6 +271,7 @@ async function bucleEscaneo() {
 }
 
 function leido(texto) {
+  if (escanerEnPausa()) return;
   const m = QR_RE.exec(texto);
   if (!m) {
     const ahora = Date.now();
@@ -281,15 +283,54 @@ function leido(texto) {
   }
   const impreso = m[1];
   const ahora = Date.now();
-  // Misma carta delante de la cámara: no reinicia. Cambio de carta: mínimo 1,5 s entre una y otra.
+  // Mínimo 1,5 s entre una lectura y la siguiente.
   if (impreso === ultimoLeido) return;
   if (ahora - ultimoCambio < 1500) return;
   ultimoLeido = impreso;
   ultimoCambio = ahora;
   const destino = DATOS.redir[impreso] || impreso;   // QR impresos con error → tema correcto
+  mostrarVinilo();
   cargarTema(destino, true);
   if (navigator.vibrate) navigator.vibrate(40);
 }
+
+// ---------- Pantallas: escáner ↔ vinilo (como capaEscaner y capaVinilo en Android) ----------
+/** Pasa a la pantalla del vinilo. Deja una entrada en el historial para que «atrás» vuelva al escáner. */
+function mostrarVinilo() {
+  $("capaEscaner").hidden = true;
+  $("capaVinilo").hidden = false;
+  if (!(history.state && history.state.capa === "vinilo")) history.pushState({ capa: "vinilo" }, "");
+}
+
+/** Vuelve a la pantalla del escáner, listo para leer otra carta (incluso la misma). */
+function mostrarEscaner() {
+  $("capaVinilo").hidden = true;
+  $("capaEscaner").hidden = false;
+  $("info").hidden = true;
+  $("btnInfo").textContent = "Mostrar info";
+  $("textoPlay").hidden = true;
+  estado("");
+  ultimoLeido = "";
+  const video = $("video");
+  if (video.srcObject) video.play().catch(() => {});
+  if (history.state && history.state.capa === "vinilo") history.back();
+}
+
+/** «Siguiente carta»: corta el tema y vuelve al escáner. */
+function siguienteCarta() {
+  esperandoPlay = false;
+  pausarSpotify();
+  mostrarEscaner();
+}
+
+// Botón «atrás» del celu en el vinilo: como en Android, vuelve al escáner (o sale del modo digital).
+window.addEventListener("popstate", () => {
+  if (!$("reglas").hidden) cerrarReglas();
+  if ($("capaVinilo").hidden) return;
+  if (modoDigital) salirModoDigital(); else siguienteCarta();
+});
+
+$("btnSiguiente").addEventListener("click", () => { if (modoDigital) proximaCancion(); else siguienteCarta(); });
 
 // ---------- Vinilo ----------
 /** Carga un tema en el vinilo. Con sonar = false queda en pausa con «Clickea en PLAY» (primer tema del modo digital). */
@@ -433,28 +474,25 @@ async function entrarModoDigital() {
   modoDigital = true;
   pausarSpotify();
   mostrarModo();
+  mostrarVinilo();
   cargarTema(cola.actual(), false);
 }
 
+/** «Volver a cartas con QR». */
 function salirModoDigital() {
   modoDigital = false;
   esperandoPlay = false;
   actual = null;
-  ultimoLeido = "";   // la última carta escaneada vuelve a sonar si la muestran de nuevo
   pausarSpotify();
-  $("info").hidden = true;
-  $("btnInfo").textContent = "Mostrar info";
-  $("textoPlay").hidden = true;
-  estado("");
   mostrarModo();
+  mostrarEscaner();
 }
 
+/** El vinilo en modo digital suma la cabecera y «Volver a cartas con QR», y el botón grande pasa a «Próxima canción». */
 function mostrarModo() {
   $("cabDigital").hidden = !modoDigital;
-  $("visor").hidden = modoDigital;
-  $("btnModoDigital").hidden = modoDigital;
-  $("btnProxima").hidden = !modoDigital;
   $("btnModoCartas").hidden = !modoDigital;
+  $("btnSiguiente").textContent = modoDigital ? "Próxima canción" : "Siguiente carta";
 }
 
 function proximaCancion() { if (cola && cola.actual()) cargarTema(cola.actual(), true); }
@@ -470,7 +508,6 @@ function actualizarProgreso() { $("progreso").textContent = `Vuelta ${cola.vuelt
 
 $("btnModoDigital").addEventListener("click", entrarModoDigital);
 $("btnModoCartas").addEventListener("click", salirModoDigital);
-$("btnProxima").addEventListener("click", proximaCancion);
 
 // ---------- Reportes y feedback: van a la planilla de reportes (Google), como en Android ----------
 // Se guardan primero en el navegador y se mandan al Apps Script. Sin conexión quedan pendientes y se reintentan
@@ -708,6 +745,8 @@ $("btnEmpezar").addEventListener("click", async () => {
   if (!leerTokens()) { $("errorInicio").textContent = "Primero vinculá tu cuenta de Spotify."; return; }
   $("inicio").hidden = true;
   $("principal").hidden = false;
+  $("capaVinilo").hidden = true;
+  $("capaEscaner").hidden = false;
   marcarPausa(true);
   mostrarModo();
   pantallaEncendida();
@@ -715,7 +754,8 @@ $("btnEmpezar").addEventListener("click", async () => {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("sin cámara");
     await iniciarCamara();
   } catch (e) {
-    $("pista").textContent = "Sin cámara: dale permiso y recargá la página, o jugá en Modo digital";
+    $("textoEscaner").textContent = "La app necesita la cámara para leer las cartas.";
+    $("subEscaner").textContent = "Dale permiso y recargá la página, o jugá en Modo digital";
   }
 });
 

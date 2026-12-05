@@ -16,73 +16,85 @@
 </head>
 <body>
 
-<!-- Pantalla principal: vinilo + visor de cámara abajo (en modo digital, sin visor y con «Próxima canción») -->
+<!-- Pantalla principal, igual que la app Android: primero el escáner y, al leer una carta, el vinilo -->
 <main id="principal" hidden>
-  <header>
-    <button id="btnFeedback" class="borde mini">Feedback?</button>
-    <span class="marca">VINILO</span>
-    <button id="btnReglas" class="borde medio">Instrucciones</button>
-  </header>
+  <!-- Siempre arriba a la izquierda, en el escáner y en el vinilo (las instrucciones lo tapan) -->
+  <button id="btnFeedback" class="borde mini">Feedback?</button>
 
-  <div id="estado" role="status"></div>
-
-  <div id="cabDigital" hidden>
-    <b>Modo digital</b>
-    <span>La app elige el tema al azar. No se repite ninguno hasta que suenen todos.</span>
-    <span id="progreso"></span>
-  </div>
-
-  <section id="disco">
-    <svg id="vinilo" viewBox="-100 -100 200 200" aria-hidden="true">
-      <defs>
-        <radialGradient id="sombra" r="1"><stop offset=".92" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
-        <clipPath id="recorte"><circle r="33"/></clipPath>
-      </defs>
-      <circle r="99" fill="url(#sombra)"/>
-      <circle r="94" fill="#0c0c0c" stroke="#262626" stroke-width="1.2"/>
-      <g id="surcos" fill="none"></g>
-      <g id="etiqueta" class="gira">
-        <g clip-path="url(#recorte)">
-          <rect x="-33" y="-33" width="9.43" height="66" fill="#2453c8"/>
-          <rect x="-23.57" y="-33" width="9.43" height="66" fill="#b3133a"/>
-          <rect x="-14.14" y="-33" width="9.43" height="66" fill="#2453c8"/>
-          <rect x="-4.71" y="-33" width="9.43" height="66" fill="#b3133a"/>
-          <rect x="4.71" y="-33" width="9.43" height="66" fill="#2453c8"/>
-          <rect x="14.14" y="-33" width="9.43" height="66" fill="#b3133a"/>
-          <rect x="23.57" y="-33" width="9.43" height="66" fill="#2453c8"/>
-        </g>
-        <circle r="28" fill="none" stroke="#fff" stroke-opacity=".4"/>
-        <circle r="11" fill="none" stroke="#fff" stroke-opacity=".4"/>
-        <circle cy="-21" r="3" fill="#fff" fill-opacity=".9"/>
-      </g>
-    </svg>
-    <button id="btnPlay" aria-label="Reanudar">
-      <svg id="icoPausa" viewBox="0 0 24 24" hidden><rect x="6" y="4" width="4.2" height="16" rx="1"/><rect x="13.8" y="4" width="4.2" height="16" rx="1"/></svg>
-      <svg id="icoPlay" viewBox="0 0 24 24"><path d="M8 4.5v15l12-7.5z"/></svg>
-    </button>
-  </section>
-
-  <!-- Solo al entrar al modo digital: el primer tema espera a que toquen play -->
-  <p id="textoPlay" hidden>Clickea en PLAY</p>
-
-  <div id="info" hidden></div>
-
-  <div class="fila">
-    <button id="btnInfo" class="borde">Mostrar info</button>
-    <button id="btnReportar" class="borde">Reportar</button>
-  </div>
-
-  <!-- Modo cartas: el visor no saca de esta pantalla, sigue activo mientras suena el disco -->
-  <section id="visor">
+  <!-- Pantalla 1: escáner -->
+  <section id="capaEscaner">
     <video id="video" playsinline muted></video>
-    <div class="mira"></div>
-    <p id="pista">Mostrale otra carta a la cámara para cambiar de tema</p>
+    <div id="ventana">
+      <svg class="esquinas" viewBox="0 0 100 100" aria-hidden="true">
+        <path class="azul" d="M0 13V8.6Q0 0 8.6 0H13M100 87V91.4Q100 100 91.4 100H87"/>
+        <path class="grana" d="M87 0H91.4Q100 0 100 8.6V13M13 100H8.6Q0 100 0 91.4V87"/>
+      </svg>
+      <div class="barrido"></div>
+    </div>
+    <div class="arriba">
+      <span class="marca">VINILO</span>
+      <button id="btnReglas" class="borde grande">Instrucciones</button>
+    </div>
+    <div class="abajo">
+      <p id="textoEscaner">Escanea el QR de una carta</p>
+      <p id="subEscaner">Sin mirar el dorso: la canción sonará sin título</p>
+    </div>
+    <button id="btnModoDigital" class="borde mini">Modo digital</button>
   </section>
-  <button id="btnModoDigital" class="borde mini">Modo digital</button>
 
-  <!-- Modo digital -->
-  <button id="btnProxima" class="primario" hidden>Próxima canción</button>
-  <button id="btnModoCartas" class="borde mini" hidden>Volver a cartas con QR</button>
+  <!-- Pantalla 2: vinilo (en modo digital suma la cabecera, «Clickea en PLAY» y «Volver a cartas con QR») -->
+  <section id="capaVinilo" hidden>
+    <div id="estado" role="status"></div>
+
+    <div id="cabDigital" hidden>
+      <b>Modo digital</b>
+      <span>La app elige el tema al azar. No se repite ninguno hasta que suenen todos.</span>
+      <span id="progreso"></span>
+    </div>
+
+    <section id="disco">
+      <svg id="vinilo" viewBox="-100 -100 200 200" aria-hidden="true">
+        <defs>
+          <radialGradient id="sombra" r="1"><stop offset=".92" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+          <clipPath id="recorte"><circle r="33"/></clipPath>
+        </defs>
+        <circle r="99" fill="url(#sombra)"/>
+        <circle r="94" fill="#0c0c0c" stroke="#262626" stroke-width="1.2"/>
+        <g id="surcos" fill="none"></g>
+        <g id="etiqueta" class="gira">
+          <g clip-path="url(#recorte)">
+            <rect x="-33" y="-33" width="9.43" height="66" fill="#2453c8"/>
+            <rect x="-23.57" y="-33" width="9.43" height="66" fill="#b3133a"/>
+            <rect x="-14.14" y="-33" width="9.43" height="66" fill="#2453c8"/>
+            <rect x="-4.71" y="-33" width="9.43" height="66" fill="#b3133a"/>
+            <rect x="4.71" y="-33" width="9.43" height="66" fill="#2453c8"/>
+            <rect x="14.14" y="-33" width="9.43" height="66" fill="#b3133a"/>
+            <rect x="23.57" y="-33" width="9.43" height="66" fill="#2453c8"/>
+          </g>
+          <circle r="28" fill="none" stroke="#fff" stroke-opacity=".4"/>
+          <circle r="11" fill="none" stroke="#fff" stroke-opacity=".4"/>
+          <circle cy="-21" r="3" fill="#fff" fill-opacity=".9"/>
+        </g>
+      </svg>
+      <button id="btnPlay" aria-label="Reanudar">
+        <svg id="icoPausa" viewBox="0 0 24 24" hidden><rect x="6" y="4" width="4.2" height="16" rx="1"/><rect x="13.8" y="4" width="4.2" height="16" rx="1"/></svg>
+        <svg id="icoPlay" viewBox="0 0 24 24"><path d="M8 4.5v15l12-7.5z"/></svg>
+      </button>
+    </section>
+
+    <!-- Solo al entrar al modo digital: el primer tema espera a que toquen play -->
+    <p id="textoPlay" hidden>Clickea en PLAY</p>
+
+    <div id="info" hidden></div>
+
+    <div class="fila">
+      <button id="btnInfo" class="borde">Mostrar info</button>
+      <button id="btnReportar" class="borde">Reportar</button>
+    </div>
+
+    <button id="btnSiguiente" class="primario">Siguiente carta</button>
+    <button id="btnModoCartas" class="borde mini" hidden>Volver a cartas con QR</button>
+  </section>
 </main>
 
 <!-- Pantalla de inicio: vincular Spotify y un toque para activar la cámara -->
