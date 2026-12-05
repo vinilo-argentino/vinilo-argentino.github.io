@@ -18,7 +18,7 @@ P Empiezas con 2 y puedes tener 5 como máximo. Ganas 1 cuando, en tu turno, aci
 F Robar|1 ficha|En el turno de otro, apuestas a que la colocó mal y eliges otro hueco de su línea. Se explica en el punto 4.
 F Pasar canción|1 ficha|En tu turno, antes de colocarla. Se descarta y el DJ escanea otra.
 F Carta gratis|4 fichas|Solo al empezar tu turno, antes de que el DJ escanee tu carta. Coges la carta de arriba del mazo, miras el año y la pones en su sitio. Después juegas tu turno normal. **No vale si tienes 14 cartas:** la que te da la victoria hay que acertarla.
-F Quitar carta|5 fichas|Solo al empezar tu turno, antes de que el DJ escanee. Eliges una carta (un año) de la línea de otro jugador y se la quitas: vuelve al mazo, no pasa a tu línea. **No vale sobre su carta de referencia.** Después juegas tu turno normal.
+F Quitar carta|5 fichas|Solo al empezar tu turno, antes de que el DJ escanee tu carta. Eliges una carta de la línea de un contrincante, la que quieras, incluso su carta de referencia, y se descarta. Después juegas tu turno normal.
 ## 3|Tu turno
 1. El DJ del equipo contrario escanea la carta de arriba del mazo y suena la canción.
 2. Antes de colocar la carta, puedes decir el artista y el título de la canción para ganar una ficha.
@@ -28,7 +28,7 @@ F Quitar carta|5 fichas|Solo al empezar tu turno, antes de que el DJ escanee. El
 -- **Bien colocada:** te la quedas. Si además acertaste artista y título, ganas una ficha.
 -- **Mal colocada:** la carta se descarta y no hay ficha.
 B **Mismo año.** Si la canción es del mismo año que una carta que ya tienes, puedes ponerla justo antes o justo después. Las dos posiciones son correctas.
-B **Carta gratis por 4 fichas.** Si la quieres, pídela antes de que el DJ escanee. Las condiciones están en el punto 2.
+B **Carta gratis (4 fichas) o quitar carta (5 fichas).** Se piden antes de que el DJ escanee. Las condiciones están en el punto 2.
 ## 4|Cómo se roba
 - Con la carta ya colocada y antes de girarla, cualquiera puede gritar «¡Vinilo!» y poner 1 ficha en el hueco de esa línea que cree correcto.
 - Si gritan varios, elige hueco primero quien gritó antes. Cada uno va a un hueco distinto.
