@@ -138,37 +138,73 @@ async function api(metodo, ruta, cuerpo) {
   } catch (e) { return { status: 0 }; }
 }
 
+// ---------- Dónde suena (Spotify Connect) ----------
+// Una cuenta puede tener muchos lugares donde sonar (el celu, parlantes de la casa, la tele…). Sin decirle dónde,
+// Spotify usa el último activo, que puede ser cualquiera. Por eso se elige un lugar (por defecto el único celular)
+// y todas las órdenes van ahí, con device_id. Si ese lugar no está disponible no se manda a otro: se avisa.
+const TIPOS = { Smartphone: "Celular", Speaker: "Parlante", Computer: "Compu", TV: "Tele", Tablet: "Tablet", AVR: "Equipo de audio",
+  CastAudio: "Parlante", CastVideo: "Tele", AudioDongle: "Parlante", Automobile: "Auto", GameConsole: "Consola", STB: "Tele" };
+
+/** El lugar elegido: {id, nombre}, o null. */
+function lugarGuardado() { return almacen.json("sp_lugar", null); }
+function guardarLugar(d) {
+  if (d) almacen.poner("sp_lugar", JSON.stringify({ id: d.id, nombre: d.name })); else almacen.quitar("sp_lugar");
+  mostrarDondeSuena();
+}
+const conLugar = (ruta) => { const g = lugarGuardado(); return g ? ruta + (ruta.includes("?") ? "&" : "?") + "device_id=" + encodeURIComponent(g.id) : ruta; };
+
+function mostrarDondeSuena() {
+  const g = lugarGuardado();
+  $("nombreDonde").textContent = g ? "Suena en: " + g.nombre : "Todavía no elegiste dónde suena";
+  $("btnDonde").textContent = g ? "Cambiar" : "Elegir";
+}
+
+async function listarLugares() {
+  const d = await api("GET", "/me/player/devices");
+  return { status: d.status, lista: ((d.json && d.json.devices) || []).filter((x) => x.id && !x.is_restricted) };
+}
+
+/** Decide dónde sonar. Devuelve {lugar} o {error}; si hay que preguntar, abre el selector y devuelve {esperar: true}. */
+async function decidirLugar() {
+  const { status, lista } = await listarLugares();
+  if (status === 0) return { error: "Sin conexión: no pude hablar con Spotify" };
+  const g = lugarGuardado();
+  if (g) {
+    const sigue = lista.find((x) => x.id === g.id);
+    if (sigue) return { lugar: sigue };
+    return { error: `Spotify no encuentra «${g.nombre}». Si es este celu, abrí la app de Spotify, poné un tema un segundo y volvé a tocar play. Para otro lugar, tocá «Cambiar».` };
+  }
+  const celus = lista.filter((x) => x.type === "Smartphone");
+  if (celus.length === 1) { guardarLugar(celus[0]); return { lugar: celus[0] }; }
+  if (!lista.length) return { error: "Abrí la app de Spotify en este celu, poné cualquier tema un segundo y volvé a tocar play" };
+  abrirSelectorLugar();   // varios celulares o solo parlantes: que elijan
+  return { esperar: true };
+}
+
 async function reproducir(id) {
   ultimaOrden = Date.now();
   marcarPausa(false);
   const cuerpo = { uris: ["spotify:track:" + id] };
-  let r = await api("PUT", "/me/player/play", cuerpo);
-  if (r.status === 404) {
-    // Sin dispositivo activo: se usa el celular si la app de Spotify está abierta o en segundo plano.
-    const d = await api("GET", "/me/player/devices");
-    const lista = (d.json && d.json.devices) || [];
-    const dev = lista.find((x) => x.is_active) || lista.find((x) => /smartphone|tablet/i.test(x.type)) || lista[0];
-    if (!dev) { if (id === actual) { marcarPausa(true); estado("Abrí la app de Spotify, poné cualquier tema un segundo y volvé a tocar play"); } return; }
-    r = await api("PUT", "/me/player/play?device_id=" + encodeURIComponent(dev.id), cuerpo);
+  const g = lugarGuardado();
+  let r = g ? await api("PUT", conLugar("/me/player/play"), cuerpo) : { status: 404 };
+  if (r.status === 404) {   // todavía no hay lugar elegido, o el elegido ya no está disponible
+    const d = await decidirLugar();
+    if (id !== actual) return;
+    if (!d.lugar) { marcarPausa(true); estado(d.esperar ? "Elegí dónde suena" : d.error); return; }
+    r = await api("PUT", conLugar("/me/player/play"), cuerpo);
   }
   if (id !== actual) return;   // mientras tanto cargaron otro tema
   if (r.status === 204 || r.status === 200 || r.status === 202) {
     estado(DATOS.cartas[id] ? "" : "Esta carta no es de tu mazo");
     if (modoDigital) temaEmpezo(id);
-    // Diagnóstico: dónde está sonando (si no es este celular, no se va a oír acá).
-    setTimeout(async () => {
-      const d = await api("GET", "/me/player/devices");
-      const lista = (d.json && d.json.devices) || [];
-      const activo = lista.find((x) => x.is_active);
-      if (activo) { estado("Suena en: " + activo.name); setTimeout(() => { if ($("estado").textContent.startsWith("Suena en")) estado(""); }, 5000); }
-      else if (d.status === 200) estado("Spotify no tiene un dispositivo activo: abrí la app de Spotify y reproducí algo un segundo");
-    }, 1500);
     return;
   }
   marcarPausa(true);
+  const lugar = lugarGuardado();
   if (r.status === 0) estado("Sin conexión: no pude hablar con Spotify");
   else if (r.status === 401) estado("Se venció la sesión de Spotify: cerrá y abrí la web");
   else if (r.status === 403) estado("Spotify respondió que hace falta Premium o que esta cuenta no está autorizada");
+  else if (r.status === 404 && lugar) estado(`No pude hacer sonar en «${lugar.nombre}». Abrí la app de Spotify ahí, poné un tema un segundo y volvé a tocar play, o tocá «Cambiar».`);
   else estado("Spotify respondió con error " + r.status);
 }
 
@@ -176,16 +212,56 @@ async function alternarPausa() {
   if (esperandoPlay) { arrancarTema(); return; }
   if (!actual) { aviso(modoDigital ? "Tocá «Próxima canción»" : "Escaneá una carta para que suene"); return; }
   ultimaOrden = Date.now();
-  if (pausado) { marcarPausa(false); await api("PUT", "/me/player/play"); }
-  else { marcarPausa(true); await api("PUT", "/me/player/pause"); }
+  if (pausado) {
+    marcarPausa(false);
+    const r = await api("PUT", conLugar("/me/player/play"));
+    if (r.status === 404) reproducir(actual);   // el lugar se durmió o cambió: lo vuelve a buscar
+  }
+  else { marcarPausa(true); await api("PUT", conLugar("/me/player/pause")); }
 }
 
-/** Pausa lo que esté sonando (al entrar y salir del modo digital). */
+/** Pausa lo que esté sonando (al pasar de carta y al entrar y salir del modo digital). */
 function pausarSpotify() {
   ultimaOrden = Date.now();
   marcarPausa(true);
-  api("PUT", "/me/player/pause");
+  api("PUT", conLugar("/me/player/pause"));
 }
+
+// Selector «¿Dónde suena?»
+async function abrirSelectorLugar() {
+  const dlg = $("dlgDonde");
+  if (!dlg.open) dlg.showModal();
+  const caja = $("listaDonde");
+  caja.textContent = "Buscando…";
+  const { status, lista } = await listarLugares();
+  caja.textContent = "";
+  if (!lista.length) {
+    caja.textContent = status === 0 ? "Sin conexión con Spotify." : "Spotify no ve ningún lugar. Abrí la app de Spotify en este celu, poné un tema un segundo y tocá «Actualizar lista».";
+    return;
+  }
+  const g = lugarGuardado();
+  for (const d of lista) {
+    const b = document.createElement("button");
+    b.className = "borde grande donde" + (g && g.id === d.id ? " elegido" : "");
+    const nombre = document.createElement("span"); nombre.textContent = d.name;
+    const tipo = document.createElement("small"); tipo.textContent = (TIPOS[d.type] || d.type) + (g && g.id === d.id ? " · elegido" : "");
+    b.append(nombre, tipo);
+    b.addEventListener("click", () => elegirLugar(d));
+    caja.appendChild(b);
+  }
+}
+
+function elegirLugar(d) {
+  guardarLugar(d);
+  $("dlgDonde").close();
+  estado("");
+  // Si hay un tema cargado, que suene en el lugar nuevo.
+  if (actual && !esperandoPlay && !$("capaVinilo").hidden) reproducir(actual);
+}
+
+$("btnDonde").addEventListener("click", abrirSelectorLugar);
+$("btnActualizarDonde").addEventListener("click", abrirSelectorLugar);
+$("btnCancelarDonde").addEventListener("click", () => $("dlgDonde").close());
 
 // Sincroniza el icono si se pausa desde la propia app de Spotify.
 setInterval(async () => {
@@ -250,7 +326,7 @@ const lienzo = document.createElement("canvas");
 const ctx = lienzo.getContext("2d", { willReadFrequently: true });
 
 /** Solo se escanea con la pantalla del escáner a la vista: no en el vinilo, las instrucciones ni un cuadro de diálogo. */
-function escanerEnPausa() { return modoDigital || !$("capaVinilo").hidden || !$("reglas").hidden || $("dlgReporte").open || $("dlgFeedback").open; }
+function escanerEnPausa() { return modoDigital || !$("capaVinilo").hidden || !$("reglas").hidden || $("dlgReporte").open || $("dlgFeedback").open || $("dlgDonde").open; }
 
 async function bucleEscaneo() {
   const video = $("video");
@@ -303,6 +379,7 @@ function leido(texto) {
 function mostrarVinilo() {
   $("capaEscaner").hidden = true;
   $("capaVinilo").hidden = false;
+  mostrarDondeSuena();
   if (!(history.state && history.state.capa === "vinilo")) history.pushState({ capa: "vinilo" }, "");
 }
 
@@ -735,12 +812,14 @@ $("btnVincular").addEventListener("click", () => {
   const primera = ordenCuentas()[0];
   if (!primera) return;
   guardarTokens(null);
+  almacen.quitar("sp_lugar");   // otra cuenta puede tener otros lugares
   almacen.poner("sp_probados", JSON.stringify([primera.clientId]));
   iniciarSesionSpotify(primera);   // va a Spotify y vuelve a esta página
 });
 $("btnDesvincular").addEventListener("click", () => {
   guardarTokens(null);
   almacen.quitar("sp_probados");
+  almacen.quitar("sp_lugar");
   actualizarCuenta();
 });
 
@@ -753,6 +832,7 @@ $("btnEmpezar").addEventListener("click", async () => {
   $("capaEscaner").hidden = false;
   marcarPausa(true);
   mostrarModo();
+  mostrarDondeSuena();
   pantallaEncendida();
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("sin cámara");

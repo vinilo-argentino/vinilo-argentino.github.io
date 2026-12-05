@@ -45,6 +45,8 @@
   <!-- Pantalla 2: vinilo (en modo digital suma la cabecera, «Clickea en PLAY» y «Volver a cartas con QR») -->
   <section id="capaVinilo" hidden>
     <div id="estado" role="status"></div>
+    <!-- Dónde suena: el celu o un parlante de la casa (Spotify Connect) -->
+    <div id="dondeSuena"><span id="nombreDonde"></span> <button id="btnDonde" class="enlace">Cambiar</button></div>
 
     <div id="cabDigital" hidden>
       <b>Modo digital</b>
@@ -152,6 +154,14 @@
   <p id="errorFeedback" class="error"></p>
   <button id="btnEnviarFeedback" class="primario">Enviar</button>
   <button id="btnCancelarFeedback" class="enlace">Cancelar</button>
+</dialog>
+
+<dialog id="dlgDonde">
+  <h2>¿Dónde suena?</h2>
+  <p class="nota">Este celu o un parlante de la casa. Queda elegido para los próximos temas.</p>
+  <div id="listaDonde"></div>
+  <button id="btnActualizarDonde" class="enlace">Actualizar lista</button>
+  <button id="btnCancelarDonde" class="enlace">Cancelar</button>
 </dialog>
 
 <div id="aviso" role="status" hidden></div>

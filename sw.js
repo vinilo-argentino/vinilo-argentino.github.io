@@ -1,5 +1,5 @@
 // Service worker mínimo: deja la app instalable y abre rápido. Spotify, la planilla y la librería de QR van siempre a la red.
-const CACHE = "vinilo-v11";
+const CACHE = "vinilo-v12";
 const ARCHIVOS = ["./", "index.html", "style.css", "app.js", "config.js", "mazo.dat", "reglas.txt", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (e) => {
