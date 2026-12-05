@@ -1,7 +1,7 @@
 # Fuente: ~/Desktop/Hitster/Hitster_Reglas_Triptico_A4.pdf (texto literal, en el orden del 1 al 5).
 # Marcas: T título · S subtítulo · ## sección · ### apartado · P párrafo · K cifras · - viñeta
 #         -- subpunto · F ficha (nombre|coste|texto) · 1. paso · B recuadro · C caso (texto|resultado|ficha) · Q/A duda · N nota. **negrita**
-T Reglas de Hitster
+T Reglas de VINILO
 S Ordena canciones por año. **Gana el primero que coloca bien 15**, sin contar la carta de referencia.
 ## 1|Antes de empezar
 ### La meta: 15 cartas
@@ -11,7 +11,7 @@ K 15|canciones para ganar;2|fichas al empezar;5|fichas como máximo
 P Es solo un año para empezar a ordenar. No marca el principio de la línea: las canciones más antiguas van antes y las más nuevas, después. No cuenta para las 15, así que al ganar tienes 16 cartas en la mesa.
 ### Preparación
 - Cada jugador o equipo recibe 2 fichas y 1 carta con el año a la vista: su carta de referencia.
-- En cada turno hace de DJ alguien del equipo contrario; si juegan más de dos, el de la izquierda de quien tiene el turno. Escanea el código QR con la app y, en cuanto lo escanea, pone el teléfono boca abajo para que nadie vea la pantalla.
+- En cada turno hace de DJ alguien del equipo contrario; si juegan más de dos, el de la izquierda de quien tiene el turno. Escanea el código QR con la app: suena la canción y en la pantalla solo se ve un vinilo girando, sin artista, título ni año.
 - El resto del mazo queda boca abajo, con el código QR hacia arriba.
 ## 2|Uso de fichas
 P Empiezas con 2 y puedes tener 5 como máximo. Ganas 1 cuando, en tu turno, aciertas título y artista y además colocas bien la carta. Sirven para cuatro cosas:
@@ -20,7 +20,7 @@ F Pasar canción|1 ficha|En tu turno, antes de colocarla. Se descarta y el DJ es
 F Carta gratis|4 fichas|Solo al empezar tu turno, antes de que el DJ escanee tu carta. Coges la carta de arriba del mazo, miras el año y la pones en su sitio. Después juegas tu turno normal. **No vale si tienes 14 cartas:** la que te da la victoria hay que acertarla.
 F Quitar carta|5 fichas|Solo al empezar tu turno, antes de que el DJ escanee. Eliges una carta (un año) de la línea de otro jugador y se la quitas: vuelve al mazo, no pasa a tu línea. **No vale sobre su carta de referencia.** Después juegas tu turno normal.
 ## 3|Tu turno
-1. El DJ del equipo contrario escanea la carta de arriba del mazo, pone el teléfono boca abajo y suena la canción.
+1. El DJ del equipo contrario escanea la carta de arriba del mazo y suena la canción.
 2. Antes de colocar la carta, puedes decir el artista y el título de la canción para ganar una ficha.
 3. Coloca la carta en tu línea: antes de la primera, después de la última o entre dos cartas. Una vez colocada, ya no puedes moverla.
 4. Los demás pueden apostar una ficha a otra posición para robártela.
@@ -30,7 +30,7 @@ F Quitar carta|5 fichas|Solo al empezar tu turno, antes de que el DJ escanee. El
 B **Mismo año.** Si la canción es del mismo año que una carta que ya tienes, puedes ponerla justo antes o justo después. Las dos posiciones son correctas.
 B **Carta gratis por 4 fichas.** Si la quieres, pídela antes de que el DJ escanee. Las condiciones están en el punto 2.
 ## 4|Cómo se roba
-- Con la carta ya colocada y antes de girarla, cualquiera puede gritar «¡Hitster!» y poner 1 ficha en el hueco de esa línea que cree correcto.
+- Con la carta ya colocada y antes de girarla, cualquiera puede gritar «¡Vinilo!» y poner 1 ficha en el hueco de esa línea que cree correcto.
 - Si gritan varios, elige hueco primero quien gritó antes. Cada uno va a un hueco distinto.
 - La ficha se gasta siempre, aciertes o no.
 C El jugador del turno acertó, aunque tu hueco también sea correcto (mismo año)|Carta para él|Pierdes la ficha
@@ -55,4 +55,4 @@ Q ¿Puedo pasar de canción con 1 ficha?
 A Sí, en tu turno y antes de colocar la carta. El DJ escanea otra.
 Q Puse mi ficha en otro hueco del mismo año y el otro también acertó. ¿Pierdo?
 A Sí. Si el jugador del turno acertó, la carta es suya y tu ficha se pierde, aunque tu hueco también fuera correcto.
-N Versión de casa del reglamento oficial de Hitster.
+N Reglas de la casa.

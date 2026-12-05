@@ -7,24 +7,30 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<meta name="apple-mobile-web-app-title" content="Vinilo">
+<meta name="apple-mobile-web-app-title" content="VINILO">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<title>Vinilo</title>
+<title>VINILO</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<!-- Pantalla principal: vinilo girando + visor de cámara abajo -->
+<!-- Pantalla principal: vinilo + visor de cámara abajo (en modo digital, sin visor y con «Próxima canción») -->
 <main id="principal" hidden>
   <header>
+    <button id="btnFeedback" class="borde mini">Feedback?</button>
     <span class="marca">VINILO</span>
-    <button id="btnReglas" class="borde grande">Instrucciones</button>
-    <button id="btnCompartir" class="enlace" hidden>Compartir reportes</button>
+    <button id="btnReglas" class="borde medio">Instrucciones</button>
   </header>
 
   <div id="estado" role="status"></div>
+
+  <div id="cabDigital" hidden>
+    <b>Modo digital</b>
+    <span>La app elige el tema al azar. No se repite ninguno hasta que suenen todos.</span>
+    <span id="progreso"></span>
+  </div>
 
   <section id="disco">
     <svg id="vinilo" viewBox="-100 -100 200 200" aria-hidden="true">
@@ -50,63 +56,52 @@
         <circle cy="-21" r="3" fill="#fff" fill-opacity=".9"/>
       </g>
     </svg>
-    <button id="btnPlay" aria-label="Pausar">
-      <svg id="icoPausa" viewBox="0 0 24 24"><rect x="6" y="4" width="4.2" height="16" rx="1"/><rect x="13.8" y="4" width="4.2" height="16" rx="1"/></svg>
-      <svg id="icoPlay" viewBox="0 0 24 24" hidden><path d="M8 4.5v15l12-7.5z"/></svg>
+    <button id="btnPlay" aria-label="Reanudar">
+      <svg id="icoPausa" viewBox="0 0 24 24" hidden><rect x="6" y="4" width="4.2" height="16" rx="1"/><rect x="13.8" y="4" width="4.2" height="16" rx="1"/></svg>
+      <svg id="icoPlay" viewBox="0 0 24 24"><path d="M8 4.5v15l12-7.5z"/></svg>
     </button>
   </section>
+
+  <!-- Solo al entrar al modo digital: el primer tema espera a que toquen play -->
+  <p id="textoPlay" hidden>Clickea en PLAY</p>
 
   <div id="info" hidden></div>
 
   <div class="fila">
     <button id="btnInfo" class="borde">Mostrar info</button>
-    <button id="btnReportar" class="borde">Reportar tema</button>
+    <button id="btnReportar" class="borde">Reportar</button>
   </div>
 
-  <!-- El visor no saca de esta pantalla: sigue activo mientras suena el disco -->
+  <!-- Modo cartas: el visor no saca de esta pantalla, sigue activo mientras suena el disco -->
   <section id="visor">
     <video id="video" playsinline muted></video>
     <div class="mira"></div>
     <p id="pista">Mostrale otra carta a la cámara para cambiar de tema</p>
   </section>
+  <button id="btnModoDigital" class="borde mini">Modo digital</button>
+
+  <!-- Modo digital -->
+  <button id="btnProxima" class="primario" hidden>Próxima canción</button>
+  <button id="btnModoCartas" class="borde mini" hidden>Volver a cartas con QR</button>
 </main>
 
-<!-- Pantalla de inicio: un toque para activar cámara y audio -->
+<!-- Pantalla de inicio: vincular Spotify y un toque para activar la cámara -->
 <section id="inicio">
   <div class="centro">
+    <img class="icono" src="icon-192.png" alt="">
     <span class="marca">VINILO</span>
     <h1>Escaneá una carta<br>y que suene el disco</h1>
     <p>Necesitás Spotify Premium y la app de Spotify instalada en este celular, con tu sesión iniciada.</p>
-    <div class="paso col" id="paso1">
-      <div class="fila-paso">
-        <span class="pnum">1</span>
-        <div class="ptxt"><b>Creá tu app de Spotify</b><span id="estadoApp">Una sola vez, en 2 minutos</span></div>
-        <button id="btnComoCrear" class="borde">Cómo</button>
+    <div class="paso">
+      <span class="pnum">1</span>
+      <div class="ptxt">
+        <b>Vinculá tu cuenta de Spotify</b>
+        <span id="cuenta">Sin vincular</span>
       </div>
-      <ol id="guiaApp" hidden>
-        <li>Abrí <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> e iniciá sesión con tu cuenta Premium.</li>
-        <li>Tocá <b>Create app</b>. Nombre y descripción: <b>Vinilo</b>.</li>
-        <li>En <b>Redirect URI</b> pegá esta dirección y tocá <b>Add</b>:
-          <div class="copiable"><code id="uriRedirect"></code><button id="btnCopiar" class="borde">Copiar</button></div>
-        </li>
-        <li>Marcá <b>Web API</b>, aceptá los términos y tocá <b>Save</b>.</li>
-        <li>Entrá a <b>Settings</b>, copiá el <b>Client ID</b> y pegalo acá:</li>
-      </ol>
-      <div class="entrada" id="entradaId">
-        <input id="inputClientId" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pegá tu Client ID">
-        <button id="btnGuardarId" class="borde">Guardar</button>
-      </div>
+      <button id="btnVincular" class="borde">Vincular</button>
     </div>
     <div class="paso">
       <span class="pnum">2</span>
-      <div class="ptxt">
-        <b>Vinculá tu cuenta de Spotify</b>
-        <span id="cuenta">Primero completá el paso 1</span>
-      </div>
-      <button id="btnVincular" class="borde" disabled>Vincular</button>
-    </div>
-    <div class="paso">
-      <span class="pnum">3</span>
       <div class="ptxt"><b>Empezá a jugar</b><span>Te va a pedir permiso de cámara</span></div>
       <button id="btnEmpezar" class="primario chico" disabled>Empezar</button>
     </div>
@@ -123,11 +118,31 @@
 </section>
 
 <dialog id="dlgReporte">
-  <h2>Reportar este tema</h2>
-  <button class="borde grande" data-motivo="demasiado evidente">Demasiado evidente</button>
-  <button class="borde grande" data-motivo="imposible">Imposible</button>
-  <button class="enlace" data-motivo="">Cancelar</button>
+  <h2 id="tituloReporte">Reportar</h2>
+  <div id="motivos">
+    <button class="borde grande" data-motivo="Demasiado evidente">Demasiado evidente</button>
+    <button class="borde grande" data-motivo="Imposible">Imposible</button>
+    <button class="borde grande" data-motivo="Problema técnico" data-max="50">Problema técnico</button>
+    <button class="borde grande" data-motivo="Otro" data-max="30">Otro</button>
+  </div>
+  <div id="textoReporte" hidden>
+    <input id="inputReporte" type="text" autocomplete="off" placeholder="Contanos">
+    <p id="errorReporte" class="error"></p>
+    <button id="btnEnviarReporte" class="primario">Enviar</button>
+  </div>
+  <button id="btnCancelarReporte" class="enlace">Cancelar</button>
 </dialog>
+
+<dialog id="dlgFeedback">
+  <h2>Feedback del juego</h2>
+  <input id="inputQuien" type="text" autocomplete="off" maxlength="10" placeholder="Quién sos (máx. 10)">
+  <input id="inputFeedback" type="text" autocomplete="off" maxlength="50" placeholder="Tu feedback (máx. 50)">
+  <p id="errorFeedback" class="error"></p>
+  <button id="btnEnviarFeedback" class="primario">Enviar</button>
+  <button id="btnCancelarFeedback" class="enlace">Cancelar</button>
+</dialog>
+
+<div id="aviso" role="status" hidden></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
 <script src="config.js"></script>

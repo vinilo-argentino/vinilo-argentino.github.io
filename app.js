@@ -1,15 +1,30 @@
 "use strict";
-// Vinilo (web): escanea el QR de una carta y hace sonar el tema por Spotify, sin mostrar título/artista/año
-// hasta que se toque «Mostrar info». Requiere Spotify Premium con sesión iniciada en este navegador.
+// VINILO (web): escanea el QR de una carta y hace sonar el tema por Spotify, sin mostrar título, artista ni año
+// hasta que se toque «Mostrar info». Modo digital: sin cartas, la web elige el tema (igual que ColaDigital.kt en Android).
+// Requiere Spotify Premium y la app de Spotify en el celular: la web le manda las órdenes por la Web API (login PKCE).
 
 const $ = (id) => document.getElementById(id);
 const QR_RE = /(?:open\.spotify\.com\/(?:intl-[a-zA-Z-]+\/)?track\/|spotify:track:)([A-Za-z0-9]{22})/;
+const VERSION = "web-2026-12-05";
+const CLAVE_MAZO = "VINILO no espia los anios";   // la misma que en scripts/generar_web.py
+
+// ---------- Almacenamiento del navegador (en modo privado puede fallar: entonces nada queda guardado) ----------
+const almacen = {
+  leer(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  poner(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) { /* sin almacenamiento */ } },
+  quitar(k) { try { localStorage.removeItem(k); } catch (e) { /* sin almacenamiento */ } },
+  json(k, porDefecto) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? porDefecto : v; } catch (e) { return porDefecto; } },
+};
 
 let DATOS = { cartas: {}, redir: {} };
-let actual = null;           // track_id que suena
+let actual = null;            // track_id cargado en el vinilo
 let pausado = true;
+let esperandoPlay = false;    // modo digital: el primer tema queda cargado hasta que toquen play
+let modoDigital = false;
+let cola = null;
 let ultimoLeido = "";
 let ultimoCambio = 0;
+let ultimoAvisoQr = 0;
 let escaneando = false;
 let detector = null;
 
@@ -25,40 +40,58 @@ let detector = null;
   }
 })();
 
-// ---------- Datos ----------
+// ---------- Mazo (mazo.dat va ofuscado para que los años no se lean a simple vista) ----------
 async function cargarDatos() {
-  try { DATOS = await (await fetch("cartas.json")).json(); } catch (e) { /* sin datos: igual suena */ }
+  try {
+    const b64 = (await (await fetch("mazo.dat")).text()).trim();
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const clave = new TextEncoder().encode(CLAVE_MAZO);
+    for (let i = 0; i < bytes.length; i++) bytes[i] ^= clave[i % clave.length];
+    DATOS = JSON.parse(new TextDecoder().decode(bytes));
+  } catch (e) { /* sin datos: igual suena, pero sin info ni modo digital */ }
 }
+const datosListos = cargarDatos();
 
-// ---------- Spotify: la web manda la orden a la app de Spotify del celular (Web API, login PKCE) ----------
-// Cada persona usa su PROPIA app de Spotify (su propio Client ID), así no comparten el cupo de 5 usuarios.
-function clientId() { try { return localStorage.getItem("sp_client_id") || window.VINILO_CLIENT_ID || ""; } catch (e) { return window.VINILO_CLIENT_ID || ""; } }
-const ID_VALIDO = /^[0-9a-f]{32}$/i;
+// ---------- Spotify: listas de acceso (apps de Spotify de Jona, Urba…), como Cuentas.kt ----------
+// Cada app de Spotify tiene su lista de usuarios aprobados. Al vincular se prueban en orden (primero la que funcionó
+// la última vez en este navegador) hasta que Spotify acepta la cuenta, y se recuerda cuál fue.
+const CUENTAS = (window.VINILO_CUENTAS || []).filter((c) => /^[0-9a-f]{32}$/i.test(c.clientId || ""));
 const SCOPES = "user-modify-playback-state user-read-playback-state user-read-private";
 const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, "");
 let ultimaOrden = 0;
 
-const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-function guardarTokens(t) { try { if (t) localStorage.setItem("sp_tokens", JSON.stringify(t)); } catch (e) { /* sin almacenamiento */ } }
-function leerTokens() { try { return JSON.parse(localStorage.getItem("sp_tokens") || "null"); } catch (e) { return null; } }
+function ordenCuentas() {
+  const ok = almacen.leer("sp_ok");
+  return CUENTAS.slice().sort((a, b) => (a.clientId === ok ? 0 : 1) - (b.clientId === ok ? 0 : 1));
+}
+function cuentaActual() {
+  const cid = almacen.leer("sp_cid");
+  return CUENTAS.find((c) => c.clientId === cid) || ordenCuentas()[0] || null;
+}
 
-async function iniciarSesionSpotify() {
-  const bytes = crypto.getRandomValues(new Uint8Array(48));
-  const verificador = b64url(bytes);
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+/** Los tokens llevan el Client ID con el que se pidieron (cid). Sin cid son de la versión vieja: hay que volver a vincular. */
+function leerTokens() { const t = almacen.json("sp_tokens", null); return t && t.cid ? t : null; }
+function guardarTokens(t) { if (t) almacen.poner("sp_tokens", JSON.stringify(t)); else almacen.quitar("sp_tokens"); }
+
+async function iniciarSesionSpotify(cuenta) {
+  const verificador = b64url(crypto.getRandomValues(new Uint8Array(48)));
   const desafio = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verificador)));
-  try { localStorage.setItem("sp_verificador", verificador); } catch (e) { /* sin almacenamiento */ }
-  const p = new URLSearchParams({ client_id: clientId(), response_type: "code", redirect_uri: REDIRECT, scope: SCOPES, code_challenge_method: "S256", code_challenge: desafio });
+  almacen.poner("sp_verificador", verificador);
+  almacen.poner("sp_cid", cuenta.clientId);
+  const p = new URLSearchParams({ client_id: cuenta.clientId, response_type: "code", redirect_uri: REDIRECT, scope: SCOPES, code_challenge_method: "S256", code_challenge: desafio });
   location.href = "https://accounts.spotify.com/authorize?" + p;
 }
 
-async function pedirToken(cuerpo) {
+/** Pide un token. Devuelve null si Spotify lo rechaza; si no hay conexión, tira el error. */
+async function pedirToken(cid, cuerpo) {
   const r = await fetch("https://accounts.spotify.com/api/token", {
-    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: clientId(), ...cuerpo }),
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: cid, ...cuerpo }),
   });
   if (!r.ok) return null;
   const j = await r.json();
   const prev = leerTokens() || {};
-  const t = { access: j.access_token, refresh: j.refresh_token || prev.refresh, exp: Date.now() + (j.expires_in - 60) * 1000 };
+  const t = { cid, access: j.access_token, refresh: j.refresh_token || (prev.cid === cid ? prev.refresh : undefined), exp: Date.now() + (j.expires_in - 60) * 1000 };
   guardarTokens(t);
   return t;
 }
@@ -66,37 +99,46 @@ async function pedirToken(cuerpo) {
 /** Si volvemos de Spotify con ?code=..., lo cambia por el token. */
 async function terminarLogin() {
   const q = new URLSearchParams(location.search);
-  const code = q.get("code");
-  if (q.get("error")) { history.replaceState({}, "", REDIRECT); return "Spotify no autorizó la app: " + q.get("error"); }
-  if (!code) return "";
-  const verificador = localStorage.getItem("sp_verificador") || "";
+  if (!q.get("code") && !q.get("error")) return "";
   history.replaceState({}, "", REDIRECT);
-  const t = await pedirToken({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, code_verifier: verificador });
-  return t ? "" : "No se pudo completar el inicio de sesión con Spotify";
+  if (q.get("error")) {
+    almacen.quitar("sp_probados");
+    return q.get("error") === "access_denied" ? "Cancelaste el inicio de sesión con Spotify" : "Spotify no autorizó la app: " + q.get("error");
+  }
+  const cuenta = cuentaActual();
+  if (!cuenta) return "Falta configurar la app de Spotify";
+  try {
+    const t = await pedirToken(cuenta.clientId, { grant_type: "authorization_code", code: q.get("code"), redirect_uri: REDIRECT, code_verifier: almacen.leer("sp_verificador") || "" });
+    return t ? "" : "No se pudo completar el inicio de sesión con Spotify";
+  } catch (e) { return "Sin conexión: no se pudo completar el inicio de sesión"; }
 }
 
+let refrescando = null;   // un solo refresco a la vez (Spotify puede cambiar el refresh token en cada uno)
 async function tokenValido() {
-  let t = leerTokens();
+  const t = leerTokens();
   if (!t) return null;
   if (Date.now() < t.exp) return t.access;
   if (!t.refresh) return null;
-  t = await pedirToken({ grant_type: "refresh_token", refresh_token: t.refresh });
-  return t ? t.access : null;
+  if (!refrescando) refrescando = pedirToken(t.cid, { grant_type: "refresh_token", refresh_token: t.refresh }).finally(() => { refrescando = null; });
+  const n = await refrescando;
+  return n ? n.access : null;
 }
 
+/** Llama a la Web API. status 0 = sin conexión; 401 = sin sesión válida. */
 async function api(metodo, ruta, cuerpo) {
-  const tk = await tokenValido();
-  if (!tk) return { status: 401 };
-  const r = await fetch("https://api.spotify.com/v1" + ruta, {
-    method: metodo, headers: { Authorization: "Bearer " + tk, ...(cuerpo ? { "Content-Type": "application/json" } : {}) }, body: cuerpo ? JSON.stringify(cuerpo) : undefined,
-  });
-  let json = null;
-  if (r.status === 200) { try { json = await r.json(); } catch (e) { /* sin cuerpo */ } }
-  return { status: r.status, json };
+  try {
+    const tk = await tokenValido();
+    if (!tk) return { status: 401 };
+    const r = await fetch("https://api.spotify.com/v1" + ruta, {
+      method: metodo, headers: { Authorization: "Bearer " + tk, ...(cuerpo ? { "Content-Type": "application/json" } : {}) }, body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+    });
+    let json = null;
+    if (r.status === 200) { try { json = await r.json(); } catch (e) { /* sin cuerpo */ } }
+    return { status: r.status, json };
+  } catch (e) { return { status: 0 }; }
 }
 
 async function reproducir(id) {
-  actual = id;
   ultimaOrden = Date.now();
   marcarPausa(false);
   const cuerpo = { uris: ["spotify:track:" + id] };
@@ -106,27 +148,50 @@ async function reproducir(id) {
     const d = await api("GET", "/me/player/devices");
     const lista = (d.json && d.json.devices) || [];
     const dev = lista.find((x) => x.is_active) || lista.find((x) => /smartphone|tablet/i.test(x.type)) || lista[0];
-    if (!dev) { marcarPausa(true); estado("Abrí la app de Spotify, poné cualquier tema un segundo y volvé a escanear"); return; }
+    if (!dev) { if (id === actual) { marcarPausa(true); estado("Abrí la app de Spotify, poné cualquier tema un segundo y volvé a tocar play"); } return; }
     r = await api("PUT", "/me/player/play?device_id=" + encodeURIComponent(dev.id), cuerpo);
   }
-  if (r.status === 204 || r.status === 200) { estado(DATOS.cartas[id] ? "" : "Esta carta no es de tu mazo"); return; }
+  if (id !== actual) return;   // mientras tanto cargaron otro tema
+  if (r.status === 204 || r.status === 200 || r.status === 202) {
+    estado(DATOS.cartas[id] ? "" : "Esta carta no es de tu mazo");
+    if (modoDigital) temaEmpezo(id);
+    // Diagnóstico: dónde está sonando (si no es este celular, no se va a oír acá).
+    setTimeout(async () => {
+      const d = await api("GET", "/me/player/devices");
+      const lista = (d.json && d.json.devices) || [];
+      const activo = lista.find((x) => x.is_active);
+      if (activo) { estado("Suena en: " + activo.name); setTimeout(() => { if ($("estado").textContent.startsWith("Suena en")) estado(""); }, 5000); }
+      else if (d.status === 200) estado("Spotify no tiene un dispositivo activo: abrí la app de Spotify y reproducí algo un segundo");
+    }, 1500);
+    return;
+  }
   marcarPausa(true);
-  if (r.status === 401) estado("Se venció la sesión de Spotify: cerrá y abrí la app");
+  if (r.status === 0) estado("Sin conexión: no pude hablar con Spotify");
+  else if (r.status === 401) estado("Se venció la sesión de Spotify: cerrá y abrí la web");
   else if (r.status === 403) estado("Spotify respondió que hace falta Premium o que esta cuenta no está autorizada");
   else estado("Spotify respondió con error " + r.status);
 }
 
 async function alternarPausa() {
+  if (esperandoPlay) { arrancarTema(); return; }
+  if (!actual) { aviso(modoDigital ? "Tocá «Próxima canción»" : "Escaneá una carta para que suene"); return; }
   ultimaOrden = Date.now();
   if (pausado) { marcarPausa(false); await api("PUT", "/me/player/play"); }
   else { marcarPausa(true); await api("PUT", "/me/player/pause"); }
 }
 
+/** Pausa lo que esté sonando (al entrar y salir del modo digital). */
+function pausarSpotify() {
+  ultimaOrden = Date.now();
+  marcarPausa(true);
+  api("PUT", "/me/player/pause");
+}
+
 // Sincroniza el icono si se pausa desde la propia app de Spotify.
 setInterval(async () => {
-  if ($("principal").hidden || Date.now() - ultimaOrden < 3000) return;
+  if ($("principal").hidden || document.hidden || esperandoPlay || Date.now() - ultimaOrden < 3000) return;
   const r = await api("GET", "/me/player");
-  if (r.status === 200 && r.json) marcarPausa(!r.json.is_playing);
+  if (r.status === 200 && r.json && Date.now() - ultimaOrden >= 3000) marcarPausa(!r.json.is_playing);
 }, 3000);
 
 function marcarPausa(p) {
@@ -140,6 +205,26 @@ function marcarPausa(p) {
 $("btnPlay").addEventListener("click", alternarPausa);
 
 function estado(t) { $("estado").textContent = t || ""; }
+
+let avisoReloj = 0;
+/** Mensaje corto que se va solo, como los Toast de Android. */
+function aviso(t, ms = 2500) {
+  const a = $("aviso");
+  a.textContent = t; a.hidden = false;
+  clearTimeout(avisoReloj);
+  avisoReloj = setTimeout(() => { a.hidden = true; }, ms);
+}
+
+// ---------- Pantalla siempre encendida (bloqueada, el celu mostraría el tema que suena) ----------
+let bloqueoPantalla = null;
+async function pantallaEncendida() {
+  if (!("wakeLock" in navigator) || bloqueoPantalla) return;
+  try {
+    bloqueoPantalla = await navigator.wakeLock.request("screen");
+    bloqueoPantalla.addEventListener("release", () => { bloqueoPantalla = null; });
+  } catch (e) { /* no disponible: queda a cargo del celu */ }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("principal").hidden) pantallaEncendida(); });
 
 // ---------- Cámara + lectura de QR (sin salir de la pantalla del disco) ----------
 async function iniciarCamara() {
@@ -159,11 +244,14 @@ async function iniciarCamara() {
 const lienzo = document.createElement("canvas");
 const ctx = lienzo.getContext("2d", { willReadFrequently: true });
 
+/** No se escanea en modo digital, con las instrucciones abiertas ni con un cuadro de diálogo abierto. */
+function escanerEnPausa() { return modoDigital || !$("reglas").hidden || $("dlgReporte").open || $("dlgFeedback").open; }
+
 async function bucleEscaneo() {
   const video = $("video");
   while (escaneando) {
     await new Promise((r) => setTimeout(r, 220));
-    if (video.readyState < 2 || $("reglas").hidden === false) continue;
+    if (video.readyState < 2 || escanerEnPausa()) continue;
     let texto = null;
     try {
       if (detector) {
@@ -177,13 +265,20 @@ async function bucleEscaneo() {
         if (r) texto = r.data;
       }
     } catch (e) { /* frame fallido: se reintenta */ }
-    if (texto) leido(texto);
+    if (texto && !escanerEnPausa()) leido(texto);
   }
 }
 
 function leido(texto) {
   const m = QR_RE.exec(texto);
-  if (!m) return;
+  if (!m) {
+    const ahora = Date.now();
+    if (ahora - ultimoAvisoQr > 2500) {
+      ultimoAvisoQr = ahora;
+      aviso(/hitster/i.test(texto) ? "Es una carta oficial: esta app lee tus cartas propias" : "Este QR no es de una canción de Spotify");
+    }
+    return;
+  }
   const impreso = m[1];
   const ahora = Date.now();
   // Misma carta delante de la cámara: no reinicia. Cambio de carta: mínimo 1,5 s entre una y otra.
@@ -192,54 +287,301 @@ function leido(texto) {
   ultimoLeido = impreso;
   ultimoCambio = ahora;
   const destino = DATOS.redir[impreso] || impreso;   // QR impresos con error → tema correcto
-  mostrarCarta(destino);
-}
-
-function mostrarCarta(id) {
-  $("info").hidden = true;
-  $("btnInfo").textContent = "Mostrar info";
-  estado("");
-  reproducir(id);
+  cargarTema(destino, true);
   if (navigator.vibrate) navigator.vibrate(40);
 }
 
-// ---------- Info y reportes ----------
+// ---------- Vinilo ----------
+/** Carga un tema en el vinilo. Con sonar = false queda en pausa con «Clickea en PLAY» (primer tema del modo digital). */
+function cargarTema(id, sonar) {
+  actual = id;
+  esperandoPlay = !sonar;
+  $("info").hidden = true;
+  $("btnInfo").textContent = "Mostrar info";
+  $("textoPlay").hidden = sonar;
+  estado("");
+  if (modoDigital) actualizarProgreso();
+  if (sonar) reproducir(id); else marcarPausa(true);
+}
+
+/** Tocaron play en el primer tema del modo digital: recién ahí empieza a sonar. */
+function arrancarTema() {
+  if (!actual) return;
+  esperandoPlay = false;
+  $("textoPlay").hidden = true;
+  reproducir(actual);
+}
+
 $("btnInfo").addEventListener("click", () => {
   const info = $("info");
   if (!info.hidden) { info.hidden = true; $("btnInfo").textContent = "Mostrar info"; return; }
   const c = actual && DATOS.cartas[actual];
-  info.textContent = c ? `${c[0]}\n${c[1]}\n${c[2]}` : "Todavía no escaneaste ninguna carta";
+  info.textContent = c ? `${c[0]}\n${c[1]}\n${c[2]}` : actual ? "Esta carta no está en tu mazo" : "Todavía no suena ningún tema";
   info.hidden = false;
   $("btnInfo").textContent = "Ocultar info";
 });
 
-function reportes() { try { return JSON.parse(localStorage.getItem("reportes") || "[]"); } catch (e) { return []; } }
-function actualizarCompartir() { $("btnCompartir").hidden = reportes().length === 0; }
+// ---------- Modo digital: cola al azar propia de este celu (igual que ColaDigital.kt) ----------
+// Recorre el mazo entero, aunque se cierre la web y se siga otro día, antes de repetir un tema. Al terminar la vuelta
+// mezcla de nuevo, con un orden que este celu nunca usó y sin repetir seguido el último tema de la vuelta anterior.
+// Un tema cuenta como escuchado cuando Spotify acepta reproducirlo. Todo queda guardado en el navegador.
+
+/** Entero al azar en [0, n), con el azar del sistema y sin sesgo. */
+function azarHasta(n) {
+  const limite = Math.floor(0x100000000 / n) * n;
+  const b = new Uint32Array(1);
+  do { crypto.getRandomValues(b); } while (b[0] >= limite);
+  return b[0] % n;
+}
+
+/** Fisher-Yates. */
+function barajar(lista) {
+  const a = lista.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = azarHasta(i + 1); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+/** Huella corta de un orden (cyrb53), para no repetir uno ya usado. */
+function huella(lista) {
+  const s = lista.join(",");
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+}
+
+class ColaDigital {
+  constructor(mazo) {
+    this.mazo = [...new Set(mazo)];
+    this.vuelta = +almacen.leer("md_vuelta") || 1;
+    const guardado = (almacen.leer("md_orden") || "").split(",").filter(Boolean);
+    if (!guardado.length) { this.orden = this.mezclar(null); this.pos = 0; this.guardar(); }   // primera vez en este celu
+    else this.ajustarAlMazo(guardado, +almacen.leer("md_pos") || 0);
+  }
+
+  /** El tema que toca ahora (todavía no cuenta como escuchado). */
+  actual() { return this.orden[this.pos] || null; }
+
+  /** Temas que ya sonaron en esta vuelta. */
+  get escuchadas() { return this.pos; }
+
+  /** Spotify aceptó [id]: cuenta como escuchado y la cola avanza. Devuelve su número en la vuelta, o null. */
+  marcarOida(id) {
+    if (this.actual() !== id) return null;
+    const veces = almacen.json("md_veces", {});
+    veces[id] = (veces[id] || 0) + 1;
+    almacen.poner("md_veces", JSON.stringify(veces));
+    const numero = this.pos + 1;
+    this.avanzar();
+    return numero;
+  }
+
+  avanzar() {
+    this.pos++;
+    if (this.pos >= this.orden.length) this.nuevaVuelta(this.orden[this.orden.length - 1]);   // sonaron todos
+    this.guardar();
+  }
+
+  nuevaVuelta(ultimo) {
+    this.orden = this.mezclar(ultimo);
+    this.pos = 0;
+    this.vuelta++;
+    almacen.poner("md_vuelta", this.vuelta);
+  }
+
+  /** Descarta el orden si ya se usó en este celu o si empezaría con el tema que acaba de sonar. */
+  mezclar(evitarPrimero) {
+    const usadas = new Set(almacen.json("md_huellas", []));
+    let nueva = this.mazo.slice();
+    for (let intento = 0; intento < 50; intento++) {   // con 528 temas repetir es imposible; esto evita un bucle con mazos de 2 o 3
+      nueva = barajar(this.mazo);
+      if (!(nueva.length > 1 && nueva[0] === evitarPrimero) && !usadas.has(huella(nueva))) break;
+    }
+    usadas.add(huella(nueva));
+    almacen.poner("md_huellas", JSON.stringify([...usadas]));
+    return nueva;
+  }
+
+  /** Si cambió el mazo: conserva lo escuchado, quita lo que ya no está y mete lo nuevo al azar en lo que falta. */
+  ajustarAlMazo(guardado, posGuardada) {
+    const enMazo = new Set(this.mazo);
+    const pos = Math.min(Math.max(posGuardada, 0), guardado.length);
+    const vistos = new Set();
+    const sirve = (id) => enMazo.has(id) && !vistos.has(id) && !!vistos.add(id);
+    const oidas = guardado.slice(0, pos).filter(sirve);
+    const faltan = guardado.slice(pos).filter(sirve);
+    for (const id of this.mazo) if (!vistos.has(id)) faltan.splice(azarHasta(faltan.length + 1), 0, id);
+    this.orden = oidas.concat(faltan);
+    this.pos = oidas.length;
+    if (this.orden.length && this.pos >= this.orden.length) this.nuevaVuelta(oidas[oidas.length - 1] || null);
+    this.guardar();
+  }
+
+  guardar() {
+    almacen.poner("md_orden", this.orden.join(","));
+    almacen.poner("md_pos", this.pos);
+  }
+}
+
+/** Va al vinilo con el tema que toca, en pausa y con «Clickea en PLAY». */
+async function entrarModoDigital() {
+  await datosListos;
+  const ids = Object.keys(DATOS.cartas);
+  if (!ids.length) { aviso("No pude cargar el mazo: revisá la conexión y recargá"); return; }
+  if (!cola) cola = new ColaDigital(ids);
+  modoDigital = true;
+  pausarSpotify();
+  mostrarModo();
+  cargarTema(cola.actual(), false);
+}
+
+function salirModoDigital() {
+  modoDigital = false;
+  esperandoPlay = false;
+  actual = null;
+  ultimoLeido = "";   // la última carta escaneada vuelve a sonar si la muestran de nuevo
+  pausarSpotify();
+  $("info").hidden = true;
+  $("btnInfo").textContent = "Mostrar info";
+  $("textoPlay").hidden = true;
+  estado("");
+  mostrarModo();
+}
+
+function mostrarModo() {
+  $("cabDigital").hidden = !modoDigital;
+  $("visor").hidden = modoDigital;
+  $("btnModoDigital").hidden = modoDigital;
+  $("btnProxima").hidden = !modoDigital;
+  $("btnModoCartas").hidden = !modoDigital;
+}
+
+function proximaCancion() { if (cola && cola.actual()) cargarTema(cola.actual(), true); }
+
+function temaEmpezo(id) {
+  const vuelta = cola.vuelta;   // antes de marcar: el último tema de la vuelta pasa a la siguiente
+  const numero = cola.marcarOida(id);
+  if (numero) $("progreso").textContent = `Vuelta ${vuelta} · tema ${numero}`;
+}
+
+/** Número del tema cargado (todavía no cuenta como escuchado). */
+function actualizarProgreso() { $("progreso").textContent = `Vuelta ${cola.vuelta} · tema ${cola.escuchadas + 1}`; }
+
+$("btnModoDigital").addEventListener("click", entrarModoDigital);
+$("btnModoCartas").addEventListener("click", salirModoDigital);
+$("btnProxima").addEventListener("click", proximaCancion);
+
+// ---------- Reportes y feedback: van a la planilla de reportes (Google), como en Android ----------
+// Se guardan primero en el navegador y se mandan al Apps Script. Sin conexión quedan pendientes y se reintentan
+// al abrir la web, al volver la conexión y con el siguiente reporte. En el celu nunca se muestra el tema.
+const REPORTES = window.VINILO_REPORTES || {};
+
+function dispositivo() {   // identificador al azar de este navegador, para agrupar reportes; no es personal
+  let d = almacen.leer("dispositivo");
+  if (!d) { d = "w" + Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 7); almacen.poner("dispositivo", d); }
+  return d;
+}
+
+function fechaLocal() {
+  const f = new Date(), d2 = (n) => String(n).padStart(2, "0");
+  return `${f.getFullYear()}-${d2(f.getMonth() + 1)}-${d2(f.getDate())} ${d2(f.getHours())}:${d2(f.getMinutes())}`;
+}
+
+function agregarReporte(trackId, motivo, texto, quien = "") {
+  const c = (trackId && DATOS.cartas[trackId]) || null;
+  const r = { fecha: fechaLocal(), motivo, texto, cancion: c ? c[1] : "", artista: c ? c[0] : "", track_id: trackId || "", version: VERSION, dispositivo: dispositivo(), quien };
+  almacen.poner("reportes_pendientes", JSON.stringify([...almacen.json("reportes_pendientes", []), r]));
+  enviarReportes();
+}
+
+let enviando = false;
+async function enviarReportes() {
+  if (enviando || !REPORTES.url) return;
+  const lista = almacen.json("reportes_pendientes", []);
+  if (!lista.length) return;
+  enviando = true;
+  let enviado = false;
+  try {
+    // no-cors: Apps Script no deja leer la respuesta desde otra web; si el pedido llegó, se da por enviado.
+    await fetch(REPORTES.url, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ clave: REPORTES.clave, reportes: lista }) });
+    // Saca solo lo que se mandó: si entró un reporte mientras tanto, queda para el próximo envío.
+    almacen.poner("reportes_pendientes", JSON.stringify(almacen.json("reportes_pendientes", []).slice(lista.length)));
+    enviado = true;
+  } catch (e) { /* sin conexión: queda pendiente */ }
+  enviando = false;
+  if (enviado && almacen.json("reportes_pendientes", []).length) enviarReportes();   // entró otro mientras se mandaba
+}
+
+/** Reportes que la versión anterior de la web guardaba solo en el teléfono: pasan a la cola de envío. */
+(function migrarReportesViejos() {
+  const viejos = almacen.json("reportes", null);
+  almacen.quitar("reportes");
+  if (!Array.isArray(viejos) || !viejos.length) return;
+  const motivo = { "demasiado evidente": "Demasiado evidente", imposible: "Imposible" };
+  const lista = almacen.json("reportes_pendientes", []);
+  for (const r of viejos) {
+    lista.push({ fecha: r.fecha || "", motivo: motivo[r.motivo] || r.motivo || "", texto: "", cancion: r.cancion || "", artista: r.artista || "", track_id: r.track_id || "", version: "web-anterior", dispositivo: dispositivo(), quien: "" });
+  }
+  almacen.poner("reportes_pendientes", JSON.stringify(lista));
+})();
+
+let trackReporte = null;
+let motivoElegido = "";
 
 $("btnReportar").addEventListener("click", () => {
-  if (!actual) { estado("Escaneá una carta para poder reportarla"); return; }
+  trackReporte = actual;
+  $("tituloReporte").textContent = "Reportar";
+  $("motivos").hidden = false;
+  $("textoReporte").hidden = true;
   $("dlgReporte").showModal();
 });
-$("dlgReporte").addEventListener("click", (e) => {
-  const motivo = e.target.dataset && e.target.dataset.motivo;
-  if (motivo === undefined) return;
+$("motivos").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-motivo]");
+  if (!b) return;
+  const max = +b.dataset.max || 0;
+  if (!max) { $("dlgReporte").close(); guardarReporte(b.dataset.motivo, ""); return; }
+  // «Problema técnico» y «Otro»: cuadro de texto con límite
+  motivoElegido = b.dataset.motivo;
+  $("tituloReporte").textContent = motivoElegido;
+  $("motivos").hidden = true;
+  $("textoReporte").hidden = false;
+  const campo = $("inputReporte");
+  campo.value = ""; campo.maxLength = max; campo.placeholder = `Contanos (máx. ${max})`;
+  $("errorReporte").textContent = "";
+  campo.focus();
+});
+function enviarTextoReporte() {
+  const t = $("inputReporte").value.trim();
+  if (!t) { $("errorReporte").textContent = "Escribí algo"; return; }
   $("dlgReporte").close();
-  if (!motivo) return;
-  const c = DATOS.cartas[actual] || ["?", "?", "?"];
-  const lista = reportes();
-  lista.push({ fecha: new Date().toISOString().slice(0, 16).replace("T", " "), motivo, track_id: actual, artista: c[0], cancion: c[1] });
-  try { localStorage.setItem("reportes", JSON.stringify(lista)); } catch (err) { /* sin almacenamiento */ }
-  actualizarCompartir();
-  estado("Reporte guardado");
-  setTimeout(() => estado(""), 2000);
+  guardarReporte(motivoElegido, t);
+}
+$("btnEnviarReporte").addEventListener("click", enviarTextoReporte);
+$("inputReporte").addEventListener("keydown", (e) => { if (e.key === "Enter") enviarTextoReporte(); });
+$("btnCancelarReporte").addEventListener("click", () => $("dlgReporte").close());
+
+function guardarReporte(motivo, texto) {
+  agregarReporte(trackReporte, motivo, texto);
+  aviso("¡Gracias! Reporte enviado");
+}
+
+$("btnFeedback").addEventListener("click", () => {
+  $("inputQuien").value = ""; $("inputFeedback").value = ""; $("errorFeedback").textContent = "";
+  $("dlgFeedback").showModal();
 });
-$("btnCompartir").addEventListener("click", async () => {
-  const txt = "fecha;motivo;track_id;artista;cancion\n" + reportes().map((r) => [r.fecha, r.motivo, r.track_id, r.artista, r.cancion].join(";")).join("\n");
-  try {
-    if (navigator.share) await navigator.share({ title: "Reportes Vinilo", text: txt });
-    else { await navigator.clipboard.writeText(txt); estado("Reportes copiados al portapapeles"); }
-  } catch (e) { /* cancelado */ }
-});
+function enviarFeedback() {
+  const quien = $("inputQuien").value.trim();
+  const texto = $("inputFeedback").value.trim();
+  if (!quien) { $("errorFeedback").textContent = "Poné tu nombre"; return; }
+  if (!texto) { $("errorFeedback").textContent = "Escribí algo"; return; }
+  agregarReporte(null, "Feedback del juego", texto, quien);
+  $("dlgFeedback").close();
+  aviso("¡Gracias por el feedback!");
+}
+$("btnEnviarFeedback").addEventListener("click", enviarFeedback);
+$("inputFeedback").addEventListener("keydown", (e) => { if (e.key === "Enter") enviarFeedback(); });
+$("btnCancelarFeedback").addEventListener("click", () => $("dlgFeedback").close());
 
 // ---------- Instrucciones (render de reglas.txt) ----------
 async function cargarReglas() {
@@ -303,91 +645,86 @@ $("btnReglas0").addEventListener("click", abrirReglas);
 $("btnCerrarReglas").addEventListener("click", cerrarReglas);
 
 // ---------- Inicio ----------
-/** Paso 1: vincular la cuenta. Muestra quién está vinculado y si sirve (Premium y habilitada). */
+/** Paso 1: vincular la cuenta. Muestra quién está vinculado y si sirve (Premium y en alguna lista de acceso). */
 async function actualizarCuenta() {
   const lbl = $("cuenta");
-  // Paso 1: app propia de Spotify (Client ID)
-  const tieneId = ID_VALIDO.test(clientId());
-  $("estadoApp").textContent = tieneId ? "App lista ✓ (…" + clientId().slice(-4) + ")" : "Una sola vez, en 2 minutos";
-  $("estadoApp").className = tieneId ? "ok" : "";
-  $("entradaId").hidden = tieneId;
-  $("btnComoCrear").textContent = tieneId ? "Cambiar" : "Cómo";
-  $("btnVincular").disabled = !tieneId;
-  if (!tieneId) { lbl.textContent = "Primero completá el paso 1"; lbl.className = ""; $("btnEmpezar").disabled = true; $("btnDesvincular").hidden = true; return; }
   const vinculada = !!leerTokens();
+  lbl.className = "";
+  $("btnEmpezar").disabled = true;
+  $("btnVincular").disabled = !CUENTAS.length;
   $("btnVincular").textContent = vinculada ? "Cambiar" : "Vincular";
   $("btnDesvincular").hidden = !vinculada;
-  if (!vinculada) { lbl.textContent = "Sin vincular"; lbl.className = ""; $("btnEmpezar").disabled = true; return; }
-  lbl.textContent = "Comprobando cuenta…"; lbl.className = "";
+  if (!CUENTAS.length) { lbl.textContent = "Falta configurar la app de Spotify (config.js)"; return; }
+  if (!vinculada) { lbl.textContent = "Sin vincular"; return; }
+  lbl.textContent = "Comprobando cuenta…";
   const r = await api("GET", "/me");
   if (r.status === 200 && r.json) {
-    if (r.json.product && r.json.product !== "premium") {
-      lbl.textContent = "Esta cuenta no es Premium: no puede reproducir"; $("btnEmpezar").disabled = true; return;
-    }
+    almacen.quitar("sp_probados");
+    almacen.poner("sp_ok", leerTokens().cid);
+    if (r.json.product && r.json.product !== "premium") { lbl.textContent = "Esta cuenta no es Premium: no puede reproducir"; return; }
     lbl.textContent = "Vinculada: " + (r.json.display_name || r.json.id) + " ✓"; lbl.className = "ok";
     $("btnEmpezar").disabled = false;
   } else if (r.status === 403) {
-    lbl.textContent = "Spotify no autorizó esta cuenta. Iniciá sesión con la misma cuenta Premium con la que creaste tu app.";
-    $("btnEmpezar").disabled = true;
+    // Esta app de Spotify no tiene aprobada la cuenta: se prueba la siguiente lista.
+    guardarTokens(null);
+    const probados = almacen.json("sp_probados", []);
+    const siguiente = ordenCuentas().find((c) => !probados.includes(c.clientId));
+    if (siguiente && probados.length) {
+      almacen.poner("sp_probados", JSON.stringify([...probados, siguiente.clientId]));
+      lbl.textContent = "Probando otra lista de acceso…";
+      iniciarSesionSpotify(siguiente);
+      return;
+    }
+    almacen.quitar("sp_probados");
+    lbl.textContent = "Tu cuenta de Spotify no está en ninguna lista de VINILO. Pedile a Jona o a Urba que agreguen el mail de tu cuenta de Spotify.";
+    $("btnVincular").textContent = "Vincular"; $("btnDesvincular").hidden = true;
   } else if (r.status === 401) {
-    guardarTokens(null); try { localStorage.removeItem("sp_tokens"); } catch (e) { /* nada */ }
-    lbl.textContent = "La sesión venció: volvé a vincular"; $("btnEmpezar").disabled = true; $("btnVincular").textContent = "Vincular"; $("btnDesvincular").hidden = true;
+    guardarTokens(null);
+    lbl.textContent = "La sesión venció: volvé a vincular";
+    $("btnVincular").textContent = "Vincular"; $("btnDesvincular").hidden = true;
+  } else if (r.status === 0) {
+    lbl.textContent = "Sin conexión: no pude comprobar la cuenta"; $("btnEmpezar").disabled = false;
   } else {
     lbl.textContent = "No pude comprobar la cuenta (error " + r.status + ")"; $("btnEmpezar").disabled = false;
   }
 }
 
-$("uriRedirect").textContent = REDIRECT;
-$("btnComoCrear").addEventListener("click", () => {
-  if (ID_VALIDO.test(clientId())) {   // «Cambiar»: borra el Client ID y la sesión para empezar de nuevo
-    try { localStorage.removeItem("sp_client_id"); localStorage.removeItem("sp_tokens"); } catch (e) { /* nada */ }
-    $("guiaApp").hidden = false; actualizarCuenta(); return;
-  }
-  $("guiaApp").hidden = !$("guiaApp").hidden;
-});
-$("btnCopiar").addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(REDIRECT); $("btnCopiar").textContent = "Copiado ✓"; }
-  catch (e) { $("btnCopiar").textContent = "Copialo a mano"; }
-  setTimeout(() => { $("btnCopiar").textContent = "Copiar"; }, 2000);
-});
-$("btnGuardarId").addEventListener("click", () => {
-  const v = $("inputClientId").value.trim();
-  if (!ID_VALIDO.test(v)) { $("errorInicio").textContent = "El Client ID son 32 letras y números. Copialo de Settings en el panel de Spotify."; return; }
+$("btnVincular").addEventListener("click", () => {
   $("errorInicio").textContent = "";
-  try { localStorage.setItem("sp_client_id", v); localStorage.removeItem("sp_tokens"); } catch (e) { $("errorInicio").textContent = "No pude guardar el dato en este navegador."; return; }
-  $("guiaApp").hidden = true;
-  actualizarCuenta();
-});
-$("btnVincular").addEventListener("click", async () => {
-  $("errorInicio").textContent = "";
-  if (!ID_VALIDO.test(clientId())) { $("errorInicio").textContent = "Primero guardá tu Client ID (paso 1)."; return; }
-  await iniciarSesionSpotify();   // va a Spotify y vuelve a esta página
+  const primera = ordenCuentas()[0];
+  if (!primera) return;
+  guardarTokens(null);
+  almacen.poner("sp_probados", JSON.stringify([primera.clientId]));
+  iniciarSesionSpotify(primera);   // va a Spotify y vuelve a esta página
 });
 $("btnDesvincular").addEventListener("click", () => {
-  try { localStorage.removeItem("sp_tokens"); } catch (e) { /* nada */ }
+  guardarTokens(null);
+  almacen.quitar("sp_probados");
   actualizarCuenta();
 });
 
 $("btnEmpezar").addEventListener("click", async () => {
   $("errorInicio").textContent = "";
   if (!leerTokens()) { $("errorInicio").textContent = "Primero vinculá tu cuenta de Spotify."; return; }
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    $("errorInicio").textContent = "Este navegador no permite usar la cámara. Abrí la web con Chrome o Safari.";
-    return;
-  }
-  try {
-    await iniciarCamara();
-  } catch (e) {
-    $("errorInicio").textContent = "Necesito permiso de cámara para leer las cartas.";
-    return;
-  }
   $("inicio").hidden = true;
   $("principal").hidden = false;
-  actualizarCompartir();
   marcarPausa(true);
+  mostrarModo();
+  pantallaEncendida();
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("sin cámara");
+    await iniciarCamara();
+  } catch (e) {
+    $("pista").textContent = "Sin cámara: dale permiso y recargá la página, o jugá en Modo digital";
+  }
 });
 
+// Restos de la versión anterior: Client ID propio y sesión sin lista de acceso.
+almacen.quitar("sp_client_id");
+if (almacen.json("sp_tokens", null) && !leerTokens()) almacen.quitar("sp_tokens");
+
 terminarLogin().then((err) => { if (err) $("errorInicio").textContent = err; actualizarCuenta(); });
-cargarDatos();
 cargarReglas();
+enviarReportes();
+window.addEventListener("online", enviarReportes);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

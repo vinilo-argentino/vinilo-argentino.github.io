@@ -1,6 +1,6 @@
 {
-  "name": "Vinilo",
-  "short_name": "Vinilo",
+  "name": "VINILO",
+  "short_name": "VINILO",
   "description": "Escaneá una carta y escuchá el tema, sin ver título ni año.",
   "start_url": "./",
   "scope": "./",
