@@ -326,7 +326,7 @@ const lienzo = document.createElement("canvas");
 const ctx = lienzo.getContext("2d", { willReadFrequently: true });
 
 /** Solo se escanea con la pantalla del escáner a la vista: no en el vinilo, las instrucciones ni un cuadro de diálogo. */
-function escanerEnPausa() { return modoDigital || !$("capaVinilo").hidden || !$("reglas").hidden || $("dlgReporte").open || $("dlgFeedback").open || $("dlgDonde").open; }
+function escanerEnPausa() { return modoDigital || !$("capaVinilo").hidden || !$("reglas").hidden || $("dlgReporte").open || $("dlgFeedback").open || $("dlgDonde").open || $("dlgAnio").open; }
 
 async function bucleEscaneo() {
   const video = $("video");
@@ -386,15 +386,15 @@ function mostrarVinilo() {
 /** Vuelve a la pantalla del escáner, listo para leer otra carta (incluso la misma). */
 function mostrarEscaner() {
   $("capaVinilo").hidden = true;
+  $("capaPrevia").hidden = true;
   $("capaEscaner").hidden = false;
-  $("info").hidden = true;
-  $("btnInfo").textContent = "Mostrar info";
+  ocultarInfo();
   $("textoPlay").hidden = true;
   estado("");
   ultimoLeido = "";
   const video = $("video");
   if (video.srcObject) video.play().catch(() => {});
-  if (history.state && history.state.capa === "vinilo") history.back();
+  if (history.state && (history.state.capa === "vinilo" || history.state.capa === "previa")) history.back();
 }
 
 /** «Siguiente carta»: corta el tema y vuelve al escáner. */
@@ -406,7 +406,13 @@ function siguienteCarta() {
 
 // Botón «atrás» del celu en el vinilo: como en Android, vuelve al escáner (o sale del modo digital).
 window.addEventListener("popstate", () => {
-  if (!$("reglas").hidden) cerrarReglas();
+  if (!$("reglas").hidden) {   // con las reglas abiertas solo las cierra, como en Android
+    cerrarReglas();
+    const capa = !$("capaPrevia").hidden ? "previa" : !$("capaVinilo").hidden ? "vinilo" : null;
+    if (capa) history.pushState({ capa }, "");
+    return;
+  }
+  if (!$("capaPrevia").hidden) { salirModoDigital(); return; }
   if ($("capaVinilo").hidden) return;
   if (modoDigital) salirModoDigital(); else siguienteCarta();
 });
@@ -418,8 +424,7 @@ $("btnSiguiente").addEventListener("click", () => { if (modoDigital) proximaCanc
 function cargarTema(id, sonar) {
   actual = id;
   esperandoPlay = !sonar;
-  $("info").hidden = true;
-  $("btnInfo").textContent = "Mostrar info";
+  ocultarInfo();
   $("textoPlay").hidden = sonar;
   estado("");
   if (modoDigital) actualizarProgreso();
@@ -434,12 +439,19 @@ function arrancarTema() {
   reproducir(actual);
 }
 
+function ocultarInfo() {
+  $("info").hidden = true;
+  $("btnAnioMal").hidden = true;
+  $("btnInfo").textContent = "Mostrar info";
+}
+
 $("btnInfo").addEventListener("click", () => {
   const info = $("info");
-  if (!info.hidden) { info.hidden = true; $("btnInfo").textContent = "Mostrar info"; return; }
+  if (!info.hidden) { ocultarInfo(); return; }
   const c = actual && DATOS.cartas[actual];
   info.textContent = c ? `${c[0]}\n${c[1]}\n${c[2]}` : actual ? "Esta carta no está en tu mazo" : "Todavía no suena ningún tema";
   info.hidden = false;
+  $("btnAnioMal").hidden = !(c && parseInt(c[2], 10) > 0);   // solo con un año a la vista
   $("btnInfo").textContent = "Ocultar info";
 });
 
@@ -546,7 +558,7 @@ class ColaDigital {
   }
 }
 
-/** Va al vinilo con el tema que toca, en pausa y con «Clickea en PLAY». */
+/** Entra por la pantalla previa: instrucciones y un año de referencia por jugador. */
 async function entrarModoDigital() {
   await datosListos;
   const ids = Object.keys(DATOS.cartas);
@@ -555,6 +567,45 @@ async function entrarModoDigital() {
   modoDigital = true;
   pausarSpotify();
   mostrarModo();
+  mostrarPrevia();
+}
+
+// ---------- Pantalla previa: años de referencia ----------
+let aniosGenerados = [];   // los que ya salieron en esta pantalla, para no repetirlos
+
+function mostrarPrevia() {
+  aniosGenerados = [];
+  $("cajaAnio").hidden = true;
+  $("capaEscaner").hidden = true;
+  $("capaVinilo").hidden = true;
+  $("capaPrevia").hidden = false;
+  $("capaPrevia").scrollTop = 0;
+  if (!(history.state && history.state.capa === "previa")) history.pushState({ capa: "previa" }, "");
+}
+
+/** Año de una carta al azar del mazo, como la carta de referencia del juego con cartas: así cae donde hay temas.
+ *  No repite un año que ya salió en esta pantalla (salvo que ya hayan salido todos). */
+function generarAnio() {
+  const anios = Object.values(DATOS.cartas).map((c) => parseInt(c[2], 10)).filter((n) => n > 0);
+  if (!anios.length) return;
+  const libres = anios.filter((a) => !aniosGenerados.includes(a));
+  const opciones = libres.length ? libres : anios;
+  const anio = opciones[azarHasta(opciones.length)];
+  aniosGenerados.push(anio);
+  const n = $("anioRandom");
+  n.textContent = anio;
+  n.classList.remove("nuevo"); void n.offsetWidth; n.classList.add("nuevo");   // reinicia la animación
+  const previos = aniosGenerados.slice(0, -1);
+  $("aniosPrevios").textContent = previos.length ? "Ya salieron: " + previos.join(" · ") : "";
+  $("cajaAnio").hidden = false;
+  $("btnComenzarDigital").scrollIntoView({ block: "nearest", behavior: "smooth" });   // que se vean el año y «comenzar»
+  if (navigator.vibrate) navigator.vibrate(30);
+}
+
+/** «Todos los años generados, comenzar juego»: el vinilo con el primer tema en pausa y «Clickea en PLAY». */
+function comenzarDigital() {
+  $("capaPrevia").hidden = true;
+  history.replaceState({ capa: "vinilo" }, "");   // «atrás» desde el vinilo vuelve al escáner, no a esta pantalla
   mostrarVinilo();
   cargarTema(cola.actual(), false);
 }
@@ -589,6 +640,10 @@ function actualizarProgreso() { $("progreso").textContent = `Vuelta ${cola.vuelt
 
 $("btnModoDigital").addEventListener("click", entrarModoDigital);
 $("btnModoCartas").addEventListener("click", salirModoDigital);
+$("btnVolverCartas").addEventListener("click", salirModoDigital);
+$("btnGenerarAnio").addEventListener("click", generarAnio);
+$("btnComenzarDigital").addEventListener("click", comenzarDigital);
+$("btnReglasDigital").addEventListener("click", abrirReglas);
 
 // ---------- Reportes y feedback: van a la planilla de reportes (Google), como en Android ----------
 // Se guardan primero en el navegador y se mandan al Apps Script. Sin conexión quedan pendientes y se reintentan
@@ -606,9 +661,10 @@ function fechaLocal() {
   return `${f.getFullYear()}-${d2(f.getMonth() + 1)}-${d2(f.getDate())} ${d2(f.getHours())}:${d2(f.getMinutes())}`;
 }
 
-function agregarReporte(trackId, motivo, texto, quien = "") {
+/** extra: campos de más para la planilla (los de «Año mal»: anio_carta y anio_propuesto). */
+function agregarReporte(trackId, motivo, texto, quien = "", extra = {}) {
   const c = (trackId && DATOS.cartas[trackId]) || null;
-  const r = { fecha: fechaLocal(), motivo, texto, cancion: c ? c[1] : "", artista: c ? c[0] : "", track_id: trackId || "", version: VERSION, dispositivo: dispositivo(), quien };
+  const r = { fecha: fechaLocal(), motivo, texto, cancion: c ? c[1] : "", artista: c ? c[0] : "", track_id: trackId || "", version: VERSION, dispositivo: dispositivo(), quien, ...extra };
   almacen.poner("reportes_pendientes", JSON.stringify([...almacen.json("reportes_pendientes", []), r]));
   enviarReportes();
 }
@@ -683,6 +739,35 @@ function guardarReporte(motivo, texto) {
   agregarReporte(trackReporte, motivo, texto);
   aviso("¡Gracias! Reporte enviado");
 }
+
+// ---------- «¿Año mal?»: el jugador propone el año correcto con − y +. ----------
+// Solo informativo: va a la pestaña «Años» de la planilla (Apps Script); el mazo no cambia.
+const ANIO_MIN = 1900, ANIO_MAX = new Date().getFullYear();
+let anioTrack = null, anioCarta = 0, anioPropuesto = 0;
+
+$("btnAnioMal").addEventListener("click", () => {
+  const c = actual && DATOS.cartas[actual];
+  const a = c ? parseInt(c[2], 10) : 0;
+  if (!(a > 0)) return;
+  anioTrack = actual; anioCarta = a; anioPropuesto = a;
+  $("valorAnio").textContent = a;
+  $("errorAnio").textContent = "";
+  $("dlgAnio").showModal();
+});
+function moverAnio(d) {
+  anioPropuesto = Math.min(ANIO_MAX, Math.max(ANIO_MIN, anioPropuesto + d));
+  $("valorAnio").textContent = anioPropuesto;
+  $("errorAnio").textContent = "";
+}
+$("btnAnioMenos").addEventListener("click", () => moverAnio(-1));
+$("btnAnioMas").addEventListener("click", () => moverAnio(1));
+$("btnOkAnio").addEventListener("click", () => {
+  if (anioPropuesto === anioCarta) { $("errorAnio").textContent = "Cambiá el año con − y +"; return; }
+  agregarReporte(anioTrack, "Año mal", `Propone ${anioPropuesto} (la carta dice ${anioCarta})`, "", { anio_carta: anioCarta, anio_propuesto: anioPropuesto });
+  $("dlgAnio").close();
+  aviso("¡Gracias! Lo vamos a investigar");
+});
+$("btnCancelarAnio").addEventListener("click", () => $("dlgAnio").close());
 
 $("btnFeedback").addEventListener("click", () => {
   $("inputQuien").value = ""; $("inputFeedback").value = ""; $("errorFeedback").textContent = "";

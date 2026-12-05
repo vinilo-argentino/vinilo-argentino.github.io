@@ -88,6 +88,8 @@
     <p id="textoPlay" hidden>Clickea en PLAY</p>
 
     <div id="info" hidden></div>
+    <!-- Con la info a la vista: proponer otro año. Solo informativo, va a la pestaña «Años» de la planilla -->
+    <button id="btnAnioMal" class="borde mini" hidden>¿Año mal?</button>
 
     <div class="fila">
       <button id="btnInfo" class="borde">Mostrar info</button>
@@ -96,6 +98,31 @@
 
     <button id="btnSiguiente" class="primario">Siguiente carta</button>
     <button id="btnModoCartas" class="borde mini" hidden>Volver a cartas con QR</button>
+  </section>
+
+  <!-- Antes del vinilo en modo digital: instrucciones y un año de referencia al azar para cada jugador -->
+  <section id="capaPrevia" hidden>
+    <div class="centro">
+      <span class="marca">VINILO</span>
+      <h1>Modo digital</h1>
+      <p class="intro">Se juega sin cartas: la app elige las canciones al azar y no repite ninguna hasta que suenen todas. Cada uno arma su línea anotando los años en un papel.</p>
+      <ol class="pasosDigital">
+        <li><b>Año de referencia:</b> cada jugador o equipo empieza con un año al azar, que hace de carta de referencia. Tocá «Generar año random» una vez por jugador y que cada uno anote el suyo.</li>
+        <li>En cada turno, el DJ toca «Próxima canción» (el primer tema arranca con PLAY). Suena sin título ni año.</li>
+        <li>El jugador dice dónde va en su línea: antes, después o entre dos años que ya tiene.</li>
+        <li>Para comprobar, el DJ toca «Mostrar info»: artista, canción y año. Si acertó, el jugador suma ese año a su línea.</li>
+        <li>Lo demás es igual: fichas, robos y gana el primero que coloca bien 15.</li>
+      </ol>
+      <button id="btnReglasDigital" class="enlace">Ver todas las reglas</button>
+      <button id="btnGenerarAnio" class="borde grande">Generar año random</button>
+      <div id="cajaAnio" hidden>
+        <small>Año de referencia</small>
+        <b id="anioRandom"></b>
+        <span id="aniosPrevios"></span>
+      </div>
+      <button id="btnComenzarDigital" class="primario">Todos los años generados, comenzar juego</button>
+      <button id="btnVolverCartas" class="borde mini">Volver a cartas con QR</button>
+    </div>
   </section>
 </main>
 
@@ -154,6 +181,19 @@
   <p id="errorFeedback" class="error"></p>
   <button id="btnEnviarFeedback" class="primario">Enviar</button>
   <button id="btnCancelarFeedback" class="enlace">Cancelar</button>
+</dialog>
+
+<dialog id="dlgAnio">
+  <h2>¿Año mal?</h2>
+  <p class="nota">Si investigaste y está mal, decinos el año correcto y lo investigamos.</p>
+  <div class="selectorAnio">
+    <button id="btnAnioMenos" class="borde" aria-label="Un año antes">−</button>
+    <b id="valorAnio"></b>
+    <button id="btnAnioMas" class="borde" aria-label="Un año después">+</button>
+  </div>
+  <p id="errorAnio" class="error"></p>
+  <button id="btnOkAnio" class="primario">OK</button>
+  <button id="btnCancelarAnio" class="enlace">Cancelar</button>
 </dialog>
 
 <dialog id="dlgDonde">
