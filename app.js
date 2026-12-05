@@ -238,6 +238,10 @@ async function iniciarCamara() {
   if ("BarcodeDetector" in window) {
     try { detector = new BarcodeDetector({ formats: ["qr_code"] }); } catch (e) { detector = null; }
   }
+  if (!detector && !window.jsQR) {   // Safari no trae lector propio: sin jsQR no hay con qué leer
+    $("textoEscaner").textContent = "No pude cargar el lector de QR";
+    $("subEscaner").textContent = "Revisá la conexión y recargá la página, o jugá en Modo digital";
+  }
   escaneando = true;
   bucleEscaneo();
 }
